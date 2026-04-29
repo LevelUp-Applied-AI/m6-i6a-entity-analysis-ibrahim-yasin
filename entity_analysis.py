@@ -4,12 +4,6 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
 import spacy
 
-from optional_extensions import (
-    temporal_entity_analysis,
-    build_entity_relationship_graph,
-    add_climate_entity_ruler,
-    compare_before_after
-)
 
 
 def load_corpus(filepath="data/climate_articles.csv"):
@@ -179,28 +173,4 @@ if __name__ == "__main__":
     print("\n" + "=" * 50)
     print(report)
 
-    print("\n--- Optional Extensions ---")
-
-    trend, temporal_analysis = temporal_entity_analysis(entities)
-    print("\nTemporal Analysis:")
-    print(temporal_analysis)
-
-    edge_df = build_entity_relationship_graph(corpus, nlp)
-    print("\nTop Relationships:")
-    print(edge_df.head())
-
-    custom_nlp = spacy.load("en_core_web_sm")
-    custom_nlp = add_climate_entity_ruler(custom_nlp)
-
-    custom_entities = run_ner_pipeline(corpus, custom_nlp)
-
-    comparison, ruler_analysis = compare_before_after(
-        entities,
-        custom_entities
-    )
-
-    print("\nEntityRuler Comparison:")
-    print(comparison)
-
-    print("\nEntityRuler Analysis:")
-    print(ruler_analysis)
+    

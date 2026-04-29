@@ -13,6 +13,7 @@ import unicodedata
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
 import spacy
 
 
@@ -26,7 +27,8 @@ def load_corpus(filepath="data/climate_articles.csv"):
         DataFrame with columns: id, text, source, language, category.
     """
     # TODO: Load the CSV and return the DataFrame unchanged
-    pass
+    df = pd.read_csv(filepath)
+    return df
 
 
 def preprocess_corpus(df):
@@ -52,8 +54,28 @@ def preprocess_corpus(df):
     # TODO: Copy df, apply unicodedata.normalize('NFC', t) to each
     #       text, branch on language for English vs. Arabic handling,
     #       write results into a new `processed_text` column
-    pass
+    
+    df_copy = df.copy()
 
+    def process_row(row):
+        text = row["text"]
+
+        if not isinstance(text, str):
+            return ""
+
+        normalized_text = unicodedata.normalize("NFC", text)
+
+        if row["language"] == "en":
+            return normalized_text
+
+        if row["language"] == "ar":
+            return normalized_text
+
+        return normalized_text
+
+    df_copy["processed_text"] = df_copy.apply(process_row, axis=1)
+
+    return df_copy
 
 def run_ner_pipeline(df, nlp):
     """Run spaCy NER on the English rows of a preprocessed corpus.
@@ -68,7 +90,18 @@ def run_ner_pipeline(df, nlp):
     """
     # TODO: Filter df to language == 'en', process each text with nlp,
     #       collect entities into rows, return as a DataFrame
-    pass
+    entities = []
+    for _, row in df[df["language"] == "en"].iterrows():
+        doc = nlp(row["processed_text"])
+        for ent in doc.ents:
+            entities.append({
+                "text_id": row["id"],
+                "entity_text": ent.text,
+                "entity_label": ent.label_,
+                "start_char": ent.start_char,
+                "end_char": ent.end_char
+            })
+    return pd.DataFrame(entities)
 
 
 def aggregate_entity_stats(entity_df, articles_df):
@@ -98,37 +131,161 @@ def aggregate_entity_stats(entity_df, articles_df):
     # TODO: Count entity frequencies (top 20), compute label totals,
     #       build co-occurrence pairs, and join on articles_df.id to
     #       compute per-category entity-label counts
-    pass
+    top_entities = (
+        entity_df.groupby(["entity_text", "entity_label"])
+        .size()
+        .reset_index(name="count")
+        .sort_values("count", ascending=False)
+        .head(20)
+    )
+    label_counts = entity_df["entity_label"].value_counts().to_dict()
+    co_occurrence = (
+        entity_df.merge(entity_df, on="text_id")
+        .query("entity_text_x < entity_text_y")
+        .groupby(["entity_text_x", "entity_text_y"])
+        .size()
+        .reset_index(name="co_count")
+        .sort_values("co_count", ascending=False)
+        .query("co_count >= 2")
+        .head(50)
+    )
+    per_category = (
+        entity_df.merge(articles_df[["id", "category"]], left_on="text_id", right_on="id")
+        .groupby(["category", "entity_label"])
+        .size()
+        .reset_index(name="count")
+    )
+    return {
+        "top_entities": top_entities,
+        "label_counts": label_counts,
+        "co_occurrence": co_occurrence,
+        "per_category": per_category
+    }
 
 
 def visualize_entity_distribution(stats, output_path="entity_distribution.png"):
     """Create a bar chart of the top 20 entities by frequency.
 
     Args:
-        stats: Dictionary from aggregate_entity_stats (must contain
-               'top_entities' DataFrame).
+        stats: Dictionary from aggregate_entity_stats.
         output_path: File path to save the chart.
     """
-    # TODO: Create a horizontal bar chart of top entities, colored or
-    #       grouped by entity type, save to output_path
-    pass
+    top_entities = stats["top_entities"].copy()
+
+    # Sort so the highest appears at the top
+    top_entities = top_entities.sort_values("count", ascending=True)
+
+    # Create color mapping by entity label
+    labels = top_entities["entity_label"].unique()
+    cmap = plt.get_cmap("tab10")
+    color_map = {
+        label: cmap(i % 10)
+        for i, label in enumerate(labels)
+    }
+
+    colors = top_entities["entity_label"].map(color_map)
+
+    plt.figure(figsize=(12, 8))
+
+    plt.barh(
+        top_entities["entity_text"],
+        top_entities["count"],
+        color=colors
+    )
+
+    plt.xlabel("Frequency")
+    plt.ylabel("Entity")
+    plt.title("Top 20 Entities by Frequency")
+
+    # Legend for entity types
+    legend_items = [
+        Patch(facecolor=color_map[label], label=label)
+        for label in labels
+    ]
+    plt.legend(
+        handles=legend_items,
+        title="Entity Type",
+        loc="lower right"
+    )
+
+    plt.tight_layout()
+    plt.savefig(output_path, dpi=300)
+    plt.close()
+
 
 
 def generate_report(stats, co_occurrence):
-    """Generate a text summary of entity analysis findings.
+    """Generate a text summary of entity analysis findings."""
+    report = "Entity Analysis Report\n"
+    report += "=" * 50 + "\n\n"
 
-    Args:
-        stats: Dictionary from aggregate_entity_stats.
-        co_occurrence: Co-occurrence DataFrame from stats.
+    # Entity counts per type
+    report += "Entity Counts by Type:\n"
+    for label, count in stats["label_counts"].items():
+        report += f"- {label}: {count}\n"
 
-    Returns:
-        String containing a structured report with: entity counts
-        per type, top 5 most frequent entities, top 3 co-occurring
-        pairs, and a brief summary.
-    """
-    # TODO: Build a formatted report string from the statistics
-    pass
+    # Top 5 most frequent entities
+    report += "\nTop 5 Most Frequent Entities:\n"
+    for _, row in stats["top_entities"].head(5).iterrows():
+        report += (
+            f"- {row['entity_text']} "
+            f"({row['entity_label']}): {row['count']}\n"
+        )
 
+    # Top 3 co-occurring pairs
+    report += "\nTop 3 Co-occurring Entity Pairs:\n"
+    if co_occurrence is not None and not co_occurrence.empty:
+        for _, row in co_occurrence.head(3).iterrows():
+            if "entity_a" in row.index and "entity_b" in row.index:
+                entity_a = row["entity_a"]
+                entity_b = row["entity_b"]
+            else:
+                entity_a = row["entity_text_x"]
+                entity_b = row["entity_text_y"]
+
+            report += (
+                f"- {entity_a} & {entity_b}: "
+                f"{row['co_count']} co-occurrences\n"
+            )
+    else:
+        report += "- No repeated co-occurring pairs found.\n"
+
+    # Summary paragraph
+    total_entities = sum(stats["label_counts"].values())
+    most_common_label = max(
+        stats["label_counts"],
+        key=stats["label_counts"].get
+    )
+
+    top_entity = stats["top_entities"].iloc[0]
+
+    report += "\nSummary:\n"
+    report += (
+        f"The analysis extracted {total_entities} entities from the corpus. "
+        f"The most common entity type was {most_common_label}. "
+        f"The most frequent entity was {top_entity['entity_text']} "
+        f"({top_entity['entity_label']}), appearing {top_entity['count']} times. "
+    )
+
+    if co_occurrence is not None and not co_occurrence.empty:
+        first_pair = co_occurrence.iloc[0]
+
+        if "entity_a" in first_pair.index and "entity_b" in first_pair.index:
+            entity_a = first_pair["entity_a"]
+            entity_b = first_pair["entity_b"]
+        else:
+            entity_a = first_pair["entity_text_x"]
+            entity_b = first_pair["entity_text_y"]
+
+        report += (
+            f"The strongest co-occurrence pattern was between {entity_a} "
+            f"and {entity_b}, suggesting a repeated relationship in the "
+            f"climate articles."
+        )
+    else:
+        report += "No strong repeated co-occurrence patterns were found."
+
+    return report
 
 if __name__ == "__main__":
     nlp = spacy.load("en_core_web_sm")
